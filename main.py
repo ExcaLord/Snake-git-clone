@@ -1,4 +1,5 @@
 from __future__ import annotations
+from typing import Dict, List, Optional, Tuple
 import argparse
 import json
 from pathlib import Path
@@ -25,7 +26,7 @@ class SnakeObject:
     def deserialize(cls, data: bytes) -> SnakeObject:
         decompressed = zlib.decompress(data)
         null_idx = decompressed.find(b"\0")
-        header = decompressed[:null_idx]
+        header = decompressed[:null_idx].decode()
         content = decompressed[null_idx + 1 :]
 
         obj_type, _ = header.split(" ")
@@ -77,8 +78,6 @@ class Repository:
 
         self.save_index({})
 
-        self.index_file.write_text(json.dumps({}, indent=2))
-
         print(f"Initialize empty Snake reposistory in {self.git_dir}")
 
         return True
@@ -94,16 +93,17 @@ class Repository:
 
         return obj_hash
 
-    def load_index(self) -> Dict(str, str):
+    def load_index(self) -> Dict[str, str]:
         if not self.index_file.exists():
             return {}
+
         try:
             return json.loads(self.index_file.read_text())
         except:
             return {}
 
     def save_index(self, index: Dict[str, str]):
-        self.index_file.write_text(json.dumps({}, indent=2))
+        self.index_file.write_text(json.dumps(index, indent=2))
 
     def add_file(self, path: str):
         full_path = self.path / path
@@ -121,6 +121,34 @@ class Repository:
         self.save_index(index)
 
         print(f"Added {path}")
+
+    def add_directory(self, path: str):
+        full_path = self.path / path
+        if not full_path.exists():
+            raise FileNotFoundError(f"Directory {path} not found")
+        if not full_path.is_dir():
+            raise ValueError(f"{path} is not a directory")
+        index = self.load_index()
+        added_count = 0
+        # recursively traverse the add_directory
+        for file_path in full_path.rglob("*"):
+            if file_path.is_file():
+                if ".snake" in file_path.parts:
+                    continue
+                # create and store blob object
+                content = file_path.read_bytes()
+                blob = Blob(content)
+                blob_hash = self.store_object(blob)
+                # update index
+                rel_path = str(file_path.relative_to(self.path))
+                index[rel_path] = blob_hash
+                added_count += 1
+        self.save_index(index)
+
+        if added_count > 0:
+            print(f"Added {added_count} files from directory {path}")
+        else:
+            print(f"Directory {path} already up to date")
 
     def add_path(self, path: str) -> None:
         full_path = self.path / path
@@ -152,7 +180,13 @@ def main():
         "sadd",
         help="Add selected files and directories to the staging area of the snake reposistory",
     )
-    add_parser.add_argument("paths", nargs="Files and Directories")
+    add_parser.add_argument("paths", nargs="+", help="Files and Directories to add")
+
+    # Commit Command
+
+    commit_parser = subparsers.add_parser("cossit", help="Create a new commit")
+    commit_parser.add_argument("-m", "--message", help="Commit message", required=True)
+    commit_parser.add_argument("--author", help="Author name and email")
 
     args = parser.parse_args()
 
@@ -173,7 +207,7 @@ def main():
                 print("Not a snake reposistory")
                 return
 
-            for path in args.path:
+            for path in args.paths:
                 repo.add_path(path)
 
     except Exception as e:
